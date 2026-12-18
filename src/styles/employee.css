@@ -1,0 +1,228 @@
+.emp-apps-page {
+  min-height: calc(100vh - 76px);
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 44px 20px 80px;
+}
+
+.emp-apps-shell {
+  padding: 36px;
+  border: 1px solid #292929;
+  border-radius: 20px;
+  background: rgba(22, 22, 22, 0.96);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+}
+
+.emp-apps-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding-bottom: 22px;
+  margin-bottom: 26px;
+  border-bottom: 1px solid #292929;
+}
+
+.emp-apps-eyebrow {
+  margin: 0;
+  color: #a8a8a8;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.emp-apps-header h1 {
+  margin: 6px 0 0;
+  color: #ffffff;
+  font-size: clamp(28px, 4.5vw, 38px);
+  line-height: 1.08;
+  letter-spacing: -0.04em;
+}
+
+.emp-apps-count {
+  padding: 6px 14px;
+  border: 1px solid #353535;
+  border-radius: 999px;
+  background: #141414;
+  color: #d4d4d4;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.emp-apps-empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 64px 20px;
+  border: 1px dashed #353535;
+  border-radius: 16px;
+  background: #111111;
+  text-align: center;
+}
+
+.emp-apps-empty h2 {
+  margin: 0;
+  color: #ffffff;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.emp-apps-empty p {
+  margin: 0;
+  color: #929292;
+  font-size: 14px;
+}
+
+.emp-apps-list {
+  display: grid;
+  gap: 16px;
+}
+
+.emp-app-card {
+  display: grid;
+  gap: 14px;
+  padding: 22px;
+  border: 1px solid #292929;
+  border-radius: 14px;
+  background: #181818;
+  transition: border-color 150ms ease, transform 150ms ease;
+}
+
+.emp-app-card:hover {
+  border-color: #4f4f4f;
+  transform: translateY(-2px);
+}
+
+.emp-app-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.emp-app-card-head h2 {
+  margin: 0;
+  color: #ffffff;
+  font-size: 18px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+}
+
+.emp-app-save-btn {
+  padding: 8px 14px;
+  border: 1px solid #353535;
+  border-radius: 9px;
+  background: #1a1a1a;
+  color: #d4d4d4;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.emp-app-save-btn:hover {
+  border-color: #6b6b6b;
+  background: #242424;
+  color: #ffffff;
+}
+
+.emp-app-save-btn.saved {
+  border-color: transparent;
+  background: var(--theme-gradient);
+  color: #ffffff;
+}
+
+.emp-app-link-box {
+  display: grid;
+  gap: 6px;
+  padding: 14px 16px;
+  border: 1px solid #262626;
+  border-radius: 10px;
+  background: #121212;
+}
+
+.emp-app-link-label {
+  color: #8f8f8f;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.emp-app-link {
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  word-break: break-all;
+  transition: color 150ms ease;
+}
+
+.emp-app-link:hover {
+  color: #f9a8d4;
+}
+
+html[data-theme="light"] .emp-apps-shell,
+html[data-theme="light"] .emp-app-card,
+html[data-theme="light"] .emp-apps-empty {
+  border-color: #e8def1;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 20px 55px rgba(67, 39, 93, 0.1);
+}
+
+html[data-theme="light"] .emp-apps-header h1,
+html[data-theme="light"] .emp-app-card-head h2,
+html[data-theme="light"] .emp-apps-empty h2 {
+  color: #2b2435;
+}
+
+html[data-theme="light"] .emp-apps-eyebrow {
+  color: #7e22ce;
+}
+
+html[data-theme="light"] .emp-app-count,
+html[data-theme="light"] .emp-apps-count {
+  border-color: #ded3e9;
+  background: #f7f0ff;
+  color: #4b3b5f;
+}
+
+html[data-theme="light"] .emp-app-link-box {
+  border-color: #e8def1;
+  background: #faf7ff;
+}
+
+html[data-theme="light"] .emp-app-link {
+  color: #7e22ce;
+}
+
+.emp-apps-header h1,
+.emp-apps-eyebrow {
+  background: var(--theme-gradient);
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+@media (max-width: 600px) {
+  .emp-apps-page {
+    padding: 24px 14px 56px;
+  }
+
+  .emp-apps-shell {
+    padding: 22px 16px;
+  }
+
+  .emp-app-card {
+    padding: 16px;
+  }
+
+  .emp-app-card-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
