@@ -1,4 +1,6 @@
 import {useState} from "react";
+import { useForm } from "react-hook-form";
+import { useMutation } from "@tanstack/react-query";
 import type {UserRole} from "../types/auth";
 import {apiClient} from "../api/client";
 import { Link, useNavigate } from "react-router-dom";
@@ -9,59 +11,76 @@ import AppButton from "../components/AppButton";
 
 export default function RegisterPage() {
     const navigate = useNavigate();
-
-    const[FullName,setFullName]=useState("");
-    const[phoneNumber,setPhoneNumber]=useState("");
-    const[email,setEmail]=useState("");
-    const[password,setPassword]=useState("");
-    const[role,setRole]=useState<UserRole>("candidate");
     const[error,setError]=useState("");
-    const[loading,setLoading]=useState(false);
+    const registerMutation = useMutation({
+        mutationFn: async (values: {
+            fullName: string;
+            phoneNumber: string;
+            email: string;
+            password: string;
+            role: UserRole;
+        }) => {
+            const cleanedPhone = values.phoneNumber.replace(/\s+/g, "");
+            const response = await apiClient.post("/auth/register/", {
+                full_name: values.fullName.trim(),
+                email_id: values.email.trim(),
+                phone_number: cleanedPhone,
+                password: values.password,
+                role: values.role,
+            });
+            return response.data;
+        },
+    });
+    const { register, handleSubmit } = useForm<{
+        fullName: string;
+        phoneNumber: string;
+        email: string;
+        password: string;
+        role: UserRole;
+    }>({
+        defaultValues: { role: "candidate" },
+    });
     
 
-    async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
-        e.preventDefault();
+    async function onSubmit(values: {
+        fullName: string;
+        phoneNumber: string;
+        email: string;
+        password: string;
+        role: UserRole;
+    }) {
         setError("");
 
-        const cleanedPhone = phoneNumber.replace(/\s+/g, "");
+        const cleanedPhone = values.phoneNumber.replace(/\s+/g, "");
         if (!/^(\+91)?[6-9]\d{9}$/.test(cleanedPhone)){
             setError("Invalid phone number. Please enter a valid 10-digit Indian phone number.");
             return;
         }
 
-        if (password.length < 8) {
+        if (values.password.length < 8) {
             setError("Password must be at least 8 characters long.");
             return;
         }
-        setLoading(true);
-
-        try {
-            const response = await apiClient.post("/auth/register/", {
-                full_name: FullName.trim(),
-                email_id: email.trim(),
-                phone_number: cleanedPhone,
-                password: password,
-                role: role,
-            });
-            localStorage.setItem("accessToken", response.data.access);
-            localStorage.setItem("registeredUser", JSON.stringify(response.data.user));
-            navigate("/login");
-
-        } catch (err) {
-            if (axios.isAxiosError(err)) {
-                const data = err.response?.data as
-                    | Record<string, string | string[] | undefined>
-                    | undefined;
-                const firstError = data
-                    ? Object.values(data).flat().find((value) => typeof value === "string")
-                    : undefined;
-                setError(firstError ?? err.message);
-            } else {
-                setError("Registration failed. Please try again.");
-            }
-        } finally {
-            setLoading(false);
-        }
+        registerMutation.mutate(values, {
+            onSuccess: (data) => {
+                localStorage.setItem("accessToken", data.access);
+                localStorage.setItem("registeredUser", JSON.stringify(data.user));
+                navigate("/login");
+            },
+            onError: (err) => {
+                if (axios.isAxiosError(err)) {
+                    const data = err.response?.data as
+                        | Record<string, string | string[] | undefined>
+                        | undefined;
+                    const firstError = data
+                        ? Object.values(data).flat().find((value) => typeof value === "string")
+                        : undefined;
+                    setError(firstError ?? err.message);
+                } else {
+                    setError("Registration failed. Please try again.");
+                }
+            },
+        });
     }
 
     return (
@@ -77,7 +96,7 @@ export default function RegisterPage() {
                     <p>Join Exedu and take the next step in your career.</p>
                 </div>
 
-                <form className="auth-form" onSubmit={handleSubmit}>
+                <form className="auth-form" onSubmit={handleSubmit(onSubmit)}>
                 {error && (
                     <p className="auth-error" role="alert">
                         {error}
@@ -87,8 +106,7 @@ export default function RegisterPage() {
                     <label htmlFor="fullName">Full name</label>
                     <input
                         id="fullName"
-                        value={FullName}
-                        onChange={(e) => setFullName(e.target.value)}
+                        {...register("fullName", { required: true })}
                         placeholder="Full name"
                         autoComplete="name"
                         required
@@ -98,8 +116,7 @@ export default function RegisterPage() {
                     <label htmlFor="phoneNumber">Phone number</label>
                     <input
                         id="phoneNumber"
-                        value={phoneNumber}
-                        onChange={(e) => setPhoneNumber(e.target.value)}
+                        {...register("phoneNumber", { required: true })}
                         placeholder="0123456789"
                         autoComplete="tel"
                         required
@@ -110,8 +127,7 @@ export default function RegisterPage() {
                     <input
                         id="email"
                         type="email"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
+                        {...register("email", { required: true })}
                         placeholder="Email"
                         autoComplete="email"
                         required
@@ -122,8 +138,7 @@ export default function RegisterPage() {
                     <input
                         id="password"
                         type="password"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
+                        {...register("password", { required: true, minLength: 8 })}
                         placeholder="Password"
                         autoComplete="new-password"
                         minLength={8}
@@ -134,15 +149,14 @@ export default function RegisterPage() {
                     <label htmlFor="role">Role</label>
                     <select
                         id="role"
-                        value={role}
-                        onChange={(e) => setRole(e.target.value as UserRole)}
+                        {...register("role")}
                     >
                         <option value="candidate">Candidate</option>
                         <option value="employer">Employer</option>
                     </select>
                 </div>
-                <AppButton className="auth-submit" type="submit" disabled={loading}>
-                    {loading ? "Registering..." : "Register"}
+                <AppButton className="auth-submit" type="submit" disabled={registerMutation.isPending}>
+                    {registerMutation.isPending ? "Registering..." : "Register"}
                 </AppButton>
                 </form>
 

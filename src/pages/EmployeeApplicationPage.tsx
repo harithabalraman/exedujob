@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import "../styles/Auth.css";
 import Navbar from "../components/Navbar";
@@ -95,7 +96,6 @@ function formatDateTime(isoString: string): string {
 
 export default function EmployeeApplicationPage() {
   const navigate = useNavigate();
-  const [accessChecked, setAccessChecked] = useState(false);
   const [activeTab, setActiveTab] = useState<"applications" | "notifications">(
     "applications"
   );
@@ -120,75 +120,62 @@ export default function EmployeeApplicationPage() {
       return buildNotificationsFromApps(apps, existing);
     }
   );
-  const [loadError, setLoadError] = useState("");
+  const token = localStorage.getItem("accessToken");
+
+  const profileQuery = useQuery({
+    queryKey: ["auth-profile", token],
+    enabled: Boolean(token),
+    queryFn: async () => {
+      const { data } = await apiClient.get<{ role?: string }>("/auth/profile/", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      return data;
+    },
+  });
+
+  const applicationsQuery = useQuery({
+    queryKey: ["employer-applications"],
+    enabled: Boolean(token) && profileQuery.data?.role === "employer",
+    queryFn: async () => {
+      const { data } = await apiClient.get<ApplicationApiRecord[]>(
+        "/applications/",
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      return data;
+    },
+  });
+  const accessChecked = profileQuery.isSuccess || profileQuery.isError;
+  const loadError = applicationsQuery.isError
+    ? "Unable to load applications from the server."
+    : "";
 
   useEffect(() => {
-    const token = localStorage.getItem("accessToken");
     if (!token) {
       navigate("/login", { replace: true });
       return;
     }
-
-    let cancelled = false;
-    async function verifyEmployerAndLoadApplications() {
-      let role: string | undefined;
-      try {
-        const { data } = await apiClient.get<{ role?: string }>(
-          "/auth/profile/",
-          {
-            headers: { Authorization: `Bearer ${token}` },
-          }
-        );
-        role = data.role;
-      } catch {
-        if (!cancelled) navigate("/login", { replace: true });
-        return;
-      }
-
-      if (cancelled) return;
-      if (role !== "employer") {
-        navigate("/jobs", { replace: true });
-        return;
-      }
-
-      setAccessChecked(true);
-      try {
-        const { data } = await apiClient.get<ApplicationApiRecord[]>(
-          "/applications/",
-          { headers: { Authorization: `Bearer ${token}` } }
-        );
-        if (cancelled) return;
-        if (!Array.isArray(data)) {
-          throw new Error("Unexpected applications response.");
-        }
-
-        const serverApplications = data.map((item) => ({
-          id: String(item.id),
-          jobTitle: item.job_title || "Applied Post",
-          candidateLink: item.candidate_link || "",
-          appliedAt: item.applied_at || new Date().toISOString(),
-        }));
-        setApplications(serverApplications);
-        setNotifications((current) =>
-          buildNotificationsFromApps(serverApplications, current)
-        );
-        setLoadError("");
-      } catch {
-        if (!cancelled) {
-          setLoadError(
-            "Unable to load applications from the server."
-          );
-          setAccessChecked(true);
-        }
-      }
+    if (profileQuery.isSuccess && profileQuery.data.role !== "employer") {
+      navigate("/jobs", { replace: true });
+      return;
     }
+    if (profileQuery.isError) navigate("/login", { replace: true });
+  }, [navigate, token, profileQuery.isSuccess, profileQuery.isError, profileQuery.data]);
 
-    void verifyEmployerAndLoadApplications();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [navigate]);
+  /* eslint-disable react-hooks/set-state-in-effect */
+  useEffect(() => {
+    if (!applicationsQuery.isSuccess) return;
+    const serverApplications = applicationsQuery.data.map((item) => ({
+      id: String(item.id),
+      jobTitle: item.job_title || "Applied Post",
+      candidateLink: item.candidate_link || "",
+      appliedAt: item.applied_at || new Date().toISOString(),
+    }));
+    setApplications(serverApplications);
+    setNotifications((current) =>
+      buildNotificationsFromApps(serverApplications, current)
+    );
+  }, [applicationsQuery.isSuccess, applicationsQuery.data]);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   useEffect(() => {
     localStorage.setItem(

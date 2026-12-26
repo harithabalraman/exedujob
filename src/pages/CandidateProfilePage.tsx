@@ -1,5 +1,11 @@
 import { useEffect, useState } from "react";
-import type { ChangeEvent, FormEvent } from "react";
+import type { ChangeEvent } from "react";
+import { useForm } from "react-hook-form";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import "../styles/Auth.css";
@@ -63,6 +69,19 @@ function getStoredUser(): {
   }
 }
 
+function getStoredEducationDraft(): EducationEntry[] {
+  try {
+    const parsed = JSON.parse(
+      localStorage.getItem("candidateProfileDraft") || "null"
+    ) as { educations?: EducationEntry[] } | null;
+    return Array.isArray(parsed?.educations) && parsed.educations.length > 0
+      ? parsed.educations
+      : [{ ...emptyEducation }];
+  } catch {
+    return [{ ...emptyEducation }];
+  }
+}
+
 function extractApiErrorMessage(err: unknown): string {
   if (!axios.isAxiosError(err)) {
     return "Could not save your profile.";
@@ -111,10 +130,21 @@ function extractApiErrorMessage(err: unknown): string {
 export default function CandidateProfilePage() {
   const navigate = useNavigate();
   const storedUser = getStoredUser();
+  const token = localStorage.getItem("accessToken");
+  const profileQuery = useQuery({
+    queryKey: ["auth-profile", token],
+    enabled: Boolean(token && token !== "undefined" && token !== "null"),
+    queryFn: async () => {
+      const { data } = await apiClient.get("/auth/profile/", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      return data;
+    },
+  });
 
   const [step, setStep] = useState(0);
   const [isEditing, setIsEditing] = useState(true);
-  const [initialLoading, setInitialLoading] = useState(true);
+  const initialLoading = profileQuery.isPending && profileQuery.isFetching;
   const [approvalPopupOpen, setApprovalPopupOpen] = useState(false);
   const [approvalDialogTitle, setApprovalDialogTitle] = useState(
     "Admin approval required"
@@ -125,15 +155,24 @@ export default function CandidateProfilePage() {
   const [candidateId, setCandidateId] = useState("");
   const [shareToken, setShareToken] = useState("");
   const [isPublic, setIsPublic] = useState(true);
-  const [togglingVisibility, setTogglingVisibility] = useState(false);
 
   const [data, setData] = useState(() => ({
     ...initialData,
     full_name: storedUser.full_name ?? "",
   }));
-  const [educations, setEducations] = useState<EducationEntry[]>([
-    { ...emptyEducation },
-  ]);
+  const {
+    register,
+    handleSubmit: handleRHFSubmit,
+    reset,
+  } = useForm<typeof initialData>({
+    defaultValues: {
+      ...initialData,
+      full_name: storedUser.full_name ?? "",
+    },
+  });
+  const [educations, setEducations] = useState<EducationEntry[]>(
+    getStoredEducationDraft
+  );
   const [resume, setResume] = useState<File | null>(null);
   const [existingResumeUrl, setExistingResumeUrl] = useState<string | null>(
     null
@@ -143,37 +182,43 @@ export default function CandidateProfilePage() {
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
-  const [loading, setLoading] = useState(false);
+  const queryClient = useQueryClient();
+  const profileMutation = useMutation({
+    mutationFn: async ({ token, formData }: { token: string; formData: FormData }) =>
+      apiClient.patch("/auth/profile/", formData, {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+  });
+  const visibilityMutation = useMutation({
+    mutationFn: async ({ token, isPublic }: { token: string; isPublic: boolean }) =>
+      apiClient.patch(
+        "/auth/profile/",
+        { is_public: isPublic },
+        { headers: { Authorization: `Bearer ${token}` } }
+      ),
+  });
 
+  // Hydrate form and display state from the cached server profile.
+  /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     const savedDraft = localStorage.getItem("candidateProfileDraft");
     if (savedDraft) {
       try {
         const parsed = JSON.parse(savedDraft);
         if (parsed.data) {
-          setData((current) => ({ ...current, ...parsed.data }));
+          reset({ ...initialData, ...parsed.data });
         } else {
-          setData((current) => ({ ...current, ...parsed }));
-        }
-        if (Array.isArray(parsed.educations) && parsed.educations.length > 0) {
-          setEducations(parsed.educations);
+          reset({ ...initialData, ...parsed });
         }
       } catch {
         // Ignore malformed draft
       }
     }
+  }, [reset]);
 
-    const token = localStorage.getItem("accessToken");
-    if (!token || token === "undefined" || token === "null") {
-      setInitialLoading(false);
-      return;
-    }
-
-    apiClient
-      .get("/auth/profile/", {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      .then((response) => {
+  useEffect(() => {
+    if (!profileQuery.data) return;
+    const response = { data: profileQuery.data };
         const fetchedData = Object.fromEntries(
           Object.keys(initialData).map((key) => [
             key,
@@ -192,6 +237,7 @@ export default function CandidateProfilePage() {
             ])
           ),
         }));
+        reset(fetchedData);
 
         if (typeof response.data?.email === "string" && response.data.email) {
           setEmail(response.data.email);
@@ -307,20 +353,18 @@ export default function CandidateProfilePage() {
             setIsEditing(false);
           }
         }
-      })
-      .catch((err) => {
-        if (axios.isAxiosError(err) && err.response?.status === 401) {
-          localStorage.removeItem("accessToken");
-          localStorage.removeItem("refreshToken");
-          localStorage.removeItem("registeredUser");
-          window.dispatchEvent(new Event("auth-change"));
-          navigate("/login", { replace: true });
-        }
-      })
-      .finally(() => {
-        setInitialLoading(false);
-      });
-  }, [navigate]);
+  }, [profileQuery.data, reset, storedUser.email]);
+  /* eslint-enable react-hooks/set-state-in-effect */
+
+  useEffect(() => {
+    if (axios.isAxiosError(profileQuery.error) && profileQuery.error.response?.status === 401) {
+      localStorage.removeItem("accessToken");
+      localStorage.removeItem("refreshToken");
+      localStorage.removeItem("registeredUser");
+      window.dispatchEvent(new Event("auth-change"));
+      navigate("/login", { replace: true });
+    }
+  }, [navigate, profileQuery.error]);
 
   useEffect(() => {
     if (!isEditing) return;
@@ -329,28 +373,6 @@ export default function CandidateProfilePage() {
       JSON.stringify({ data, educations })
     );
   }, [data, educations, isEditing]);
-
-  useEffect(() => {
-    if (!photo) return;
-    const objectUrl = URL.createObjectURL(photo);
-    setPhotoPreviewUrl(objectUrl);
-
-    return () => {
-      URL.revokeObjectURL(objectUrl);
-    };
-  }, [photo]);
-
-  function updateField(
-    event: ChangeEvent<
-      HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
-    >
-  ) {
-    setError("");
-    setData((current) => ({
-      ...current,
-      [event.target.name]: event.target.value,
-    }));
-  }
 
   function updateEducationField(
     index: number,
@@ -381,6 +403,9 @@ export default function CandidateProfilePage() {
     setError("");
     const selectedFile = event.target.files?.[0] ?? null;
     setPhoto(selectedFile);
+    if (selectedFile) {
+      setPhotoPreviewUrl(URL.createObjectURL(selectedFile));
+    }
   }
 
   function handleStartEdit() {
@@ -394,13 +419,12 @@ export default function CandidateProfilePage() {
     const token = localStorage.getItem("accessToken");
     if (!token) return;
 
-    setTogglingVisibility(true);
     try {
-      const response = await apiClient.patch(
-        "/auth/profile/",
-        { is_public: nextPublic },
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
+      const response = await visibilityMutation.mutateAsync({
+        token,
+        isPublic: nextPublic,
+      });
+      queryClient.invalidateQueries({ queryKey: ["auth-profile"] });
       setIsPublic(
         typeof response.data?.is_public === "boolean"
           ? response.data.is_public
@@ -408,8 +432,6 @@ export default function CandidateProfilePage() {
       );
     } catch {
       setError("Could not update profile visibility.");
-    } finally {
-      setTogglingVisibility(false);
     }
   }
 
@@ -485,8 +507,7 @@ export default function CandidateProfilePage() {
     return null;
   }
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function handleSubmit(values: typeof initialData) {
     setError("");
     setSuccess("");
 
@@ -525,7 +546,7 @@ export default function CandidateProfilePage() {
     const primaryEducation = formattedEducations[0] ?? emptyEducation;
 
     const formData = new FormData();
-    Object.entries(data).forEach(([key, value]) => {
+    Object.entries(values).forEach(([key, value]) => {
       if (value !== "") formData.append(key, value.trim());
     });
 
@@ -551,13 +572,9 @@ export default function CandidateProfilePage() {
     if (resume) formData.append("resume", resume);
     if (photo) formData.append("photo", photo);
 
-    setLoading(true);
     try {
-      const response = await apiClient.patch("/auth/profile/", formData, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
+      const response = await profileMutation.mutateAsync({ token, formData });
+      queryClient.invalidateQueries({ queryKey: ["auth-profile"] });
 
       if (typeof response.data?.resume === "string" && response.data.resume) {
         setExistingResumeUrl(response.data.resume);
@@ -628,8 +645,6 @@ export default function CandidateProfilePage() {
       }
 
       setError(extractApiErrorMessage(err));
-    } finally {
-      setLoading(false);
     }
   }
 
@@ -646,7 +661,7 @@ export default function CandidateProfilePage() {
             <CandidateResumeView
               isOwner
               isPublic={isPublic}
-              togglingVisibility={togglingVisibility}
+              togglingVisibility={visibilityMutation.isPending}
               shareUrl={
                 isPublic && (candidateId || shareToken)
                   ? getCandidateProfileUrl(candidateId || shareToken)
@@ -734,7 +749,16 @@ export default function CandidateProfilePage() {
               ))}
             </div>
 
-            <form className="profile-form" onSubmit={handleSubmit}>
+            <form className="profile-form" onSubmit={handleRHFSubmit(handleSubmit)}>
+              {profileQuery.isError &&
+                !(
+                  axios.isAxiosError(profileQuery.error) &&
+                  profileQuery.error.response?.status === 401
+                ) && (
+                  <p className="auth-error" role="alert">
+                    Unable to load your profile. Please try again.
+                  </p>
+                )}
               {error && (
                 <p className="auth-error" role="alert">
                   {error}
@@ -747,10 +771,7 @@ export default function CandidateProfilePage() {
                     <label htmlFor="full_name">Candidate full name *</label>
                     <input
                       id="full_name"
-                      name="full_name"
-                      required
-                      value={data.full_name}
-                      onChange={updateField}
+                      {...register("full_name", { required: true })}
                       placeholder="Enter your full name"
                     />
                   </div>
@@ -758,10 +779,7 @@ export default function CandidateProfilePage() {
                     <label htmlFor="father_name">Father&apos;s name *</label>
                     <input
                       id="father_name"
-                      name="father_name"
-                      required
-                      value={data.father_name}
-                      onChange={updateField}
+                      {...register("father_name", { required: true })}
                       placeholder="Enter father's name"
                     />
                   </div>
@@ -769,10 +787,7 @@ export default function CandidateProfilePage() {
                     <label htmlFor="mother_name">Mother&apos;s name *</label>
                     <input
                       id="mother_name"
-                      name="mother_name"
-                      required
-                      value={data.mother_name}
-                      onChange={updateField}
+                      {...register("mother_name", { required: true })}
                       placeholder="Enter mother's name"
                     />
                   </div>
@@ -780,21 +795,15 @@ export default function CandidateProfilePage() {
                     <label htmlFor="date_of_birth">Date of birth *</label>
                     <input
                       id="date_of_birth"
-                      name="date_of_birth"
                       type="date"
-                      required
-                      value={data.date_of_birth}
-                      onChange={updateField}
+                      {...register("date_of_birth", { required: true })}
                     />
                   </div>
                   <div className="auth-field">
                     <label htmlFor="gender">Gender *</label>
                     <select
                       id="gender"
-                      name="gender"
-                      required
-                      value={data.gender}
-                      onChange={updateField}
+                      {...register("gender", { required: true })}
                     >
                       <option value="">Select gender</option>
                       <option value="female">Female</option>
@@ -808,10 +817,7 @@ export default function CandidateProfilePage() {
                     <label htmlFor="address">Address *</label>
                     <input
                       id="address"
-                      name="address"
-                      required
-                      value={data.address}
-                      onChange={updateField}
+                      {...register("address", { required: true })}
                       placeholder="Street address"
                     />
                   </div>
@@ -819,10 +825,7 @@ export default function CandidateProfilePage() {
                     <label htmlFor="city">City *</label>
                     <input
                       id="city"
-                      name="city"
-                      required
-                      value={data.city}
-                      onChange={updateField}
+                      {...register("city", { required: true })}
                       placeholder="City"
                     />
                   </div>
@@ -830,10 +833,7 @@ export default function CandidateProfilePage() {
                     <label htmlFor="state">State *</label>
                     <input
                       id="state"
-                      name="state"
-                      required
-                      value={data.state}
-                      onChange={updateField}
+                      {...register("state", { required: true })}
                       placeholder="State"
                     />
                   </div>
@@ -841,10 +841,7 @@ export default function CandidateProfilePage() {
                     <label htmlFor="country">Country *</label>
                     <input
                       id="country"
-                      name="country"
-                      required
-                      value={data.country}
-                      onChange={updateField}
+                      {...register("country", { required: true })}
                       placeholder="Country"
                     />
                   </div>
@@ -1003,10 +1000,7 @@ export default function CandidateProfilePage() {
                     <label htmlFor="job_title">Most recent job title *</label>
                     <input
                       id="job_title"
-                      name="job_title"
-                      required
-                      value={data.job_title}
-                      onChange={updateField}
+                      {...register("job_title", { required: true })}
                       placeholder="Software Engineer"
                     />
                   </div>
@@ -1014,9 +1008,7 @@ export default function CandidateProfilePage() {
                     <label htmlFor="company">Company (optional)</label>
                     <input
                       id="company"
-                      name="company"
-                      value={data.company}
-                      onChange={updateField}
+                      {...register("company")}
                       placeholder="Company name"
                     />
                   </div>
@@ -1026,13 +1018,10 @@ export default function CandidateProfilePage() {
                     </label>
                     <input
                       id="experience_years"
-                      name="experience_years"
                       type="number"
                       min="0"
                       max="50"
-                      required
-                      value={data.experience_years}
-                      onChange={updateField}
+                      {...register("experience_years", { required: true })}
                       placeholder="0"
                     />
                   </div>
@@ -1042,10 +1031,7 @@ export default function CandidateProfilePage() {
                     </label>
                     <textarea
                       id="experience_summary"
-                      name="experience_summary"
-                      required
-                      value={data.experience_summary}
-                      onChange={updateField}
+                      {...register("experience_summary", { required: true })}
                       placeholder="Describe your responsibilities and achievements"
                     />
                   </div>
@@ -1059,10 +1045,8 @@ export default function CandidateProfilePage() {
                       <label htmlFor="linkedin_url">LinkedIn URL (optional)</label>
                       <input
                         id="linkedin_url"
-                        name="linkedin_url"
                         type="url"
-                        value={data.linkedin_url}
-                        onChange={updateField}
+                        {...register("linkedin_url")}
                         placeholder="https://linkedin.com/in/your-profile"
                       />
                     </div>
@@ -1070,10 +1054,8 @@ export default function CandidateProfilePage() {
                       <label htmlFor="github_url">GitHub URL (optional)</label>
                       <input
                         id="github_url"
-                        name="github_url"
                         type="url"
-                        value={data.github_url}
-                        onChange={updateField}
+                        {...register("github_url")}
                         placeholder="https://github.com/your-username"
                       />
                     </div>
@@ -1147,8 +1129,8 @@ export default function CandidateProfilePage() {
                     Back
                   </AppButton>
                 )}
-                <AppButton type="submit" disabled={loading}>
-                  {loading
+                <AppButton type="submit" disabled={profileMutation.isPending}>
+                  {profileMutation.isPending
                     ? "Saving..."
                     : step === steps.length - 1
                     ? "Save profile"

@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import type { FormEvent } from "react";
+import { useForm } from "react-hook-form";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import "../styles/Auth.css";
 import Navbar from "../components/Navbar";
@@ -38,6 +43,23 @@ export interface EmployerApplicationRecord {
   resumeUrl?: string | null;
   appliedAt: string;
   status: "Submitted";
+}
+
+interface CandidateProfileResponse {
+  candidate_id?: string;
+  share_token?: string;
+  full_name?: string;
+  email?: string;
+  is_public?: boolean;
+  is_approved?: boolean;
+}
+
+function fetchCandidateProfile(token: string) {
+  return apiClient
+    .get<CandidateProfileResponse>("/auth/profile/", {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    .then(({ data }) => data);
 }
 
 const APPLICATIONS_STORAGE_KEY = "employerJobApplications";
@@ -218,6 +240,12 @@ function getCandidateInfoFromStorage() {
 export function Jobs() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { register, handleSubmit } = useForm<{ keyword: string; location: string }>({
+    defaultValues: {
+      keyword: searchParams.get("q") ?? "",
+      location: searchParams.get("location") ?? "",
+    },
+  });
   const [keyword, setKeyword] = useState(searchParams.get("q") ?? "");
   const [location, setLocation] = useState(searchParams.get("location") ?? "");
   const [savedJobs, setSavedJobs] = useState<number[]>([]);
@@ -227,39 +255,59 @@ export function Jobs() {
   );
   const [applyFeedback, setApplyFeedback] = useState<string>("");
   const [submittingJobId, setSubmittingJobId] = useState<number | null>(null);
+  const queryClient = useQueryClient();
+  const accessToken = localStorage.getItem("accessToken");
+  const profileQuery = useQuery({
+    queryKey: ["auth-profile", accessToken],
+    enabled: Boolean(accessToken),
+    queryFn: () => {
+      if (!accessToken) throw new Error("Authentication required.");
+      return fetchCandidateProfile(accessToken);
+    },
+  });
+  const applyMutation = useMutation({
+    mutationFn: async ({
+      token,
+      job,
+      candidateProfileUrl,
+    }: {
+      token: string;
+      job: JobItem;
+      candidateProfileUrl: string;
+    }) =>
+      apiClient.post(
+        "/applications/",
+        {
+          job_title: job.title,
+          candidate_link: candidateProfileUrl,
+        },
+        { headers: { Authorization: `Bearer ${token}` } }
+      ),
+  });
 
   useEffect(() => {
-    const token = localStorage.getItem("accessToken");
-    if (!token) return;
+    const profile = profileQuery.data;
+    const tokenOrId = profile?.candidate_id || profile?.share_token;
+    if (!tokenOrId) return;
 
-    apiClient
-      .get("/auth/profile/", {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      .then((res) => {
-        const tokenOrId = res.data?.candidate_id || res.data?.share_token;
-        if (!tokenOrId) return;
-
-        try {
-          const existing = JSON.parse(
-            localStorage.getItem("registeredUser") || "{}"
-          );
-          localStorage.setItem(
-            "registeredUser",
-            JSON.stringify({
-              ...existing,
-              full_name: res.data?.full_name ?? existing.full_name,
-              email: res.data?.email ?? existing.email,
-              candidate_id: res.data?.candidate_id ?? existing.candidate_id,
-              share_token: res.data?.share_token ?? existing.share_token,
-            })
-          );
-        } catch {
-          // ignore storage write errors
-        }
-      })
-      .catch(() => null);
-  }, []);
+    try {
+      const existing = JSON.parse(
+        localStorage.getItem("registeredUser") || "{}"
+      );
+      localStorage.setItem(
+        "registeredUser",
+        JSON.stringify({
+          ...existing,
+          full_name: profile.full_name ?? existing.full_name,
+          email: profile.email ?? existing.email,
+          candidate_id: profile.candidate_id ?? existing.candidate_id,
+          share_token: profile.share_token ?? existing.share_token,
+        })
+      );
+    } catch {
+      // Ignore storage write errors.
+    }
+  }, [profileQuery.data]);
 
   const filteredJobs = useMemo(() => {
     const normalizedKeyword = keyword.trim().toLowerCase();
@@ -293,17 +341,16 @@ export function Jobs() {
     [applications]
   );
 
-  function handleSearch(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function handleSearch(values: { keyword: string; location: string }) {
     const params = new URLSearchParams();
-    if (keyword.trim()) params.set("q", keyword.trim());
-    if (location.trim()) params.set("location", location.trim());
+    if (values.keyword.trim()) params.set("q", values.keyword.trim());
+    if (values.location.trim()) params.set("location", values.location.trim());
     setSearchParams(params);
   }
 
   function toggleSavedJob(jobId: number) {
-    const accessToken = localStorage.getItem("accessToken");
-    if (!accessToken) {
+    const token = localStorage.getItem("accessToken");
+    if (!token) {
       navigate("/login", { state: { returnTo: "/jobs" } });
       return;
     }
@@ -332,16 +379,18 @@ export function Jobs() {
     const candidate = getCandidateInfoFromStorage();
 
     try {
-      const profileResponse = await apiClient.get("/auth/profile/", {
-        headers: { Authorization: `Bearer ${accessToken}` },
+      const profile = await queryClient.fetchQuery({
+        queryKey: ["auth-profile", accessToken],
+        queryFn: () => fetchCandidateProfile(accessToken),
+        staleTime: 0,
       });
-      if (profileResponse.data?.is_approved === false) {
+      if (profile.is_approved === false) {
         setApplyFeedback(
           "Your candidate profile is awaiting admin approval. You can apply after approval."
         );
         return;
       }
-      if (profileResponse.data?.is_public === false) {
+      if (profile.is_public === false) {
         setApplyFeedback(
           "Make your profile public before applying so employers can view your candidate link."
         );
@@ -349,7 +398,7 @@ export function Jobs() {
       }
 
       const candidateIdentifier =
-        profileResponse.data?.candidate_id || profileResponse.data?.share_token;
+        profile.candidate_id || profile.share_token;
       if (typeof candidateIdentifier !== "string" || !candidateIdentifier) {
         setApplyFeedback(
           "Your public profile link is not available yet. Please complete your profile and try again."
@@ -358,16 +407,12 @@ export function Jobs() {
       }
       const candidateProfileUrl = getCandidateProfileUrl(candidateIdentifier);
 
-      const response = await apiClient.post(
-        "/applications/",
-        {
-          job_title: job.title,
-          candidate_link: candidateProfileUrl,
-        },
-        {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        }
-      );
+      const response = await applyMutation.mutateAsync({
+        token: accessToken,
+        job,
+        candidateProfileUrl,
+      });
+      queryClient.invalidateQueries({ queryKey: ["employer-applications"] });
 
       const record: EmployerApplicationRecord = {
         id: String(response?.data?.id ?? `${job.id}-${Date.now()}`),
@@ -406,13 +451,14 @@ export function Jobs() {
             <p className="auth-eyebrow">Explore opportunities</p>
             <h1>Find your next job</h1>
           </div>
-          <form className="jobs-search" onSubmit={handleSearch}>
+          <form className="jobs-search" onSubmit={handleSubmit(handleSearch)}>
             <div className="auth-field">
               <label htmlFor="job-search">What</label>
               <input
                 id="job-search"
-                value={keyword}
-                onChange={(event) => setKeyword(event.target.value)}
+                {...register("keyword", {
+                  onChange: (event) => setKeyword(event.target.value),
+                })}
                 placeholder="Job title or skill"
               />
             </div>
@@ -420,8 +466,9 @@ export function Jobs() {
               <label htmlFor="job-location">Where</label>
               <input
                 id="job-location"
-                value={location}
-                onChange={(event) => setLocation(event.target.value)}
+                {...register("location", {
+                  onChange: (event) => setLocation(event.target.value),
+                })}
                 placeholder="City or remote"
               />
             </div>

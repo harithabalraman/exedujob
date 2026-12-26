@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import Navbar from "../components/Navbar";
 import { apiClient } from "../api/client";
@@ -28,7 +29,20 @@ function getApplications(): EmployerApplicationItem[] {
 
 export default function EmployerApplicationsPage() {
   const navigate = useNavigate();
+  const token = localStorage.getItem("accessToken");
   const [applications] = useState<EmployerApplicationItem[]>(getApplications);
+  const profileQuery = useQuery({
+    queryKey: ["auth-profile", token],
+    enabled: Boolean(token),
+    queryFn: async () => {
+      if (!token) throw new Error("Authentication required.");
+      const { data } = await apiClient.get<{ role?: string }>(
+        "/auth/profile/",
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      return data;
+    },
+  });
   const [savedIds, setSavedIds] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem("employerSavedApplications");
@@ -39,21 +53,20 @@ export default function EmployerApplicationsPage() {
   });
 
   useEffect(() => {
-    const token = localStorage.getItem("accessToken");
     if (!token) {
       navigate("/login");
       return;
     }
 
-    apiClient
-      .get("/auth/profile/", { headers: { Authorization: `Bearer ${token}` } })
-      .then((res) => {
-        if (res.data.role !== "employer") {
-          navigate(res.data.role === "admin" ? "/admin" : "/login");
-        }
-      })
-      .catch(() => navigate("/login"));
-  }, [navigate]);
+    if (profileQuery.isError) {
+      navigate("/login");
+    } else if (
+      profileQuery.data &&
+      profileQuery.data.role !== "employer"
+    ) {
+      navigate(profileQuery.data.role === "admin" ? "/admin" : "/login");
+    }
+  }, [navigate, profileQuery.data, profileQuery.isError, token]);
 
   function toggleSave(id: string) {
     setSavedIds((prev) => {
